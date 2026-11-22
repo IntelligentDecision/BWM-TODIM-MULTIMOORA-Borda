@@ -1,0 +1,3 @@
+# The legacy scripts are preserved byte-for-byte as originally uploaded
+# (CRLF line endings), so Git must not normalise them.
+legacy/*.py -text
