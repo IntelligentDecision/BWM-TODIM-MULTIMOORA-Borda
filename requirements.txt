@@ -1,0 +1,14 @@
+# Core dependencies.  Versions are pinned to the environment used to produce
+# the paper's tables (Python 3.10.16; see README.md, "Environment").
+numpy==1.26.4
+pandas==1.5.3
+scipy==1.15.3
+matplotlib==3.10.9
+openpyxl>=3.1
+
+# Optional: BWM weight solving (scripts/solve_bwm.py).
+pulp==2.7.0
+
+# Optional: legacy sensitivity scripts in analysis/sensitivity/
+# (seensitivi_classify.py imports scikit-learn).
+scikit-learn==1.7.2
