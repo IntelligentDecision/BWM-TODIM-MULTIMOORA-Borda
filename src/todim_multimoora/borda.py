@@ -40,6 +40,44 @@ standardize_values = l2_normalize
 standardize_values1 = min_shift_l2_normalize
 
 
+def normalized_components(
+    values: Sequence[Sequence[float]],
+) -> tuple[list[float], list[float], list[float]]:
+    """Eqs. (14)–(16). Only the ratio system is shifted before L2 scaling."""
+    rs, rp, fmf = values
+    return min_shift_l2_normalize(rs), l2_normalize(rp), l2_normalize(fmf)
+
+
+def score_only_scores(values: Sequence[Sequence[float]]) -> list[float]:
+    """M4 / S1 use the same normalized scores and signs as Eq. (17)."""
+    return [rs - rp + fmf for rs, rp, fmf in zip(*normalized_components(values))]
+
+
+def conventional_borda_points(rankings: Sequence[Sequence[int]]) -> list[float]:
+    """M5 / C1 award m - rank + 1 points for each component."""
+    m = len(rankings[0])
+    return [float(sum(m - rank + 1 for rank in row)) for row in zip(*rankings)]
+
+
+def borda_terms(
+    values: Sequence[Sequence[float]],
+    rankings: Sequence[Sequence[int]],
+) -> list[tuple[float, float, float]]:
+    """Signed, unrounded contributions to Eq. (17) in learner order."""
+    rs, rp, fmf = normalized_components(values)
+    rs_rank, rp_rank, fmf_rank = rankings
+    m = len(rs)
+    denominator = m * (m + 1) / 2
+    return [
+        (
+            rs[i] * (m - rs_rank[i] + 1) / denominator,
+            -rp[i] * rp_rank[i] / denominator,
+            fmf[i] * (m - fmf_rank[i] + 1) / denominator,
+        )
+        for i in range(m)
+    ]
+
+
 def borda_rule_calculation(
     evaluation_values_list: Sequence[Sequence[float]],
     rankings_list: Sequence[Sequence[int]],
@@ -57,31 +95,9 @@ def borda_rule_calculation(
     with ``D = m (m + 1) / 2``; RPS is subtracted because it is a distance
     from the reference point.
     """
-    standardized_ratio = min_shift_l2_normalize(evaluation_values_list[0])
-    standardized_reference = l2_normalize(evaluation_values_list[1])
-    standardized_multiplicative = l2_normalize(evaluation_values_list[2])
-
-    learner_count = len(standardized_ratio)
-    denominator = learner_count * (learner_count + 1) / 2
-
-    values: list[float] = []
-    results: RankedResults = []
-
-    for learner_index in range(learner_count):
-        score = (
-            standardized_ratio[learner_index]
-            * (learner_count - rankings_list[0][learner_index] + 1)
-            / denominator
-            - standardized_reference[learner_index]
-            * rankings_list[1][learner_index]
-            / denominator
-            + standardized_multiplicative[learner_index]
-            * (learner_count - rankings_list[2][learner_index] + 1)
-            / denominator
-        )
-        rounded_score = float(round(score, 4))
-        values.append(rounded_score)
-        results.append((learner_name(learner_index), rounded_score))
+    terms = borda_terms(evaluation_values_list, rankings_list)
+    values = [float(round(sum(row), 4)) for row in terms]
+    results = [(learner_name(i), value) for i, value in enumerate(values)]
 
     sorted_results = sorted(results, key=lambda item: item[1], reverse=True)
     return values, results, sorted_results

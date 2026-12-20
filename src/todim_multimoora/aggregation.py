@@ -54,8 +54,9 @@ from . import config
 from .borda import (
     classification_boundaries,
     classify_students,
-    l2_normalize,
-    min_shift_l2_normalize,
+    conventional_borda_points,
+    normalized_components,
+    score_only_scores,
 )
 from .metrics import (
     classification_agreement_metrics,
@@ -81,7 +82,7 @@ class AggregationVariant:
     name: str
     description: str
     scores: list[float]
-    rankings: list[int]
+    rankings: list[int] | list[float]
     labels: list[str]
     component_weights: tuple[float, float, float] | None = None
 
@@ -101,18 +102,8 @@ class AggregationComparisonResult:
 # Core calculations
 # ---------------------------------------------------------------------------
 
-def _normalised_components(
-    result: EvaluationResult,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Apply the exact normalisations used by ``borda_rule_calculation``."""
-    rs = np.asarray(min_shift_l2_normalize(result.ratio_values), dtype=float)
-    rps = np.asarray(l2_normalize(result.reference_values), dtype=float)
-    fmf = np.asarray(l2_normalize(result.multiplicative_values), dtype=float)
-    return rs, rps, fmf
-
-
 def _rank_weighted_component_score(
-    components: tuple[np.ndarray, np.ndarray, np.ndarray],
+    components: Sequence[Sequence[float]],
     rankings: tuple[Sequence[int], Sequence[int], Sequence[int]],
     component_weights: tuple[float, float, float] = (1.0, 1.0, 1.0),
 ) -> list[float]:
@@ -128,7 +119,7 @@ def _rank_weighted_component_score(
         raise ValueError("Component weights must be three non-negative values, not all zero.")
     weights = weights / weights.sum()
 
-    rs, rps, fmf = components
+    rs, rps, fmf = (np.asarray(values) for values in components)
     rs_rank, rps_rank, fmf_rank = (np.asarray(r, dtype=int) for r in rankings)
     learner_count = len(rs)
     denominator = learner_count * (learner_count + 1) / 2.0
@@ -164,7 +155,10 @@ def _validate_variant(variant: AggregationVariant) -> None:
     if len(variant.rankings) != n or len(variant.labels) != n:
         raise ValueError(f"{variant.name}: scores, rankings and labels must have equal length.")
     ranks = np.asarray(variant.rankings)
-    if ranks.min() != 1 or ranks.max() > n:
+    if variant.name == "C1":
+        if not np.array_equal(ranks, ranks_from_scores(variant.scores, tie_method="average")):
+            raise ValueError("C1: inconsistent conventional Borda midranks.")
+    elif ranks.min() != 1 or ranks.max() > n:
         raise ValueError(f"{variant.name}: ranks must lie in 1..{n} and contain rank 1.")
 
 
@@ -185,25 +179,15 @@ def _proposed_variant(result: EvaluationResult, num_levels: int) -> AggregationV
 
 def _conventional_borda_variant(result: EvaluationResult, num_levels: int) -> AggregationVariant:
     learner_count = len(result.borda_values)
-    points = np.asarray(
-        [
-            (learner_count - rs_rank + 1)
-            + (learner_count - rps_rank + 1)
-            + (learner_count - fmf_rank + 1)
-            for rs_rank, rps_rank, fmf_rank in zip(
-                result.ratio_rankings,
-                result.reference_rankings,
-                result.multiplicative_rankings,
-            )
-        ],
-        dtype=float,
+    points = conventional_borda_points(
+        [result.ratio_rankings, result.reference_rankings, result.multiplicative_rankings]
     )
-    rankings = ranks_from_scores(points, tie_method="min")  # retain genuine ties
+    rankings = ranks_from_scores(points, tie_method="average")
     boundaries = classification_boundaries(num_levels, points)
     return AggregationVariant(
         name="C1",
         description="Conventional Borda: sum of rank points, no component-score information",
-        scores=points.tolist(),
+        scores=points,
         rankings=rankings,
         labels=_labels_from_boundaries(points, boundaries, learner_count),
         component_weights=(1.0, 1.0, 1.0),
@@ -211,8 +195,9 @@ def _conventional_borda_variant(result: EvaluationResult, num_levels: int) -> Ag
 
 
 def _score_only_variant(result: EvaluationResult, num_levels: int) -> AggregationVariant:
-    components = _normalised_components(result)
-    scores = (components[0] - components[1] + components[2]).tolist()
+    scores = score_only_scores(
+        [result.ratio_values, result.reference_values, result.multiplicative_values]
+    )
     rankings = ranks_from_scores(scores)
     boundaries = classification_boundaries(num_levels, scores)
     return AggregationVariant(
@@ -230,7 +215,9 @@ def _weighted_variants(
     num_levels: int,
     alternative_weightings: Mapping[str, tuple[float, float, float]],
 ) -> list[AggregationVariant]:
-    components = _normalised_components(result)
+    components = normalized_components(
+        [result.ratio_values, result.reference_values, result.multiplicative_values]
+    )
     rankings = (
         result.ratio_rankings,
         result.reference_rankings,
@@ -422,7 +409,7 @@ def _plot_aggregation_comparison(
     ax.set_ylabel("Learner")
     for row in range(rank_data.shape[0]):
         for column in range(rank_data.shape[1]):
-            ax.text(column, row, int(rank_data[row, column]), ha="center", va="center", fontsize=6)
+            ax.text(column, row, f"{rank_data[row, column]:g}", ha="center", va="center", fontsize=6)
     fig.colorbar(image, ax=ax, label="Rank")
 
     # (b) Rank-correlation metrics against P0.

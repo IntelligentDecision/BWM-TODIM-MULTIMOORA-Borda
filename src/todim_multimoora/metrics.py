@@ -12,26 +12,21 @@ def ranks_from_scores(
     scores: Sequence[float],
     higher_is_better: bool = True,
     tie_method: str = "ordinal",
-) -> list[int]:
+) -> list[int] | list[float]:
     """Return the rank of every element in original order (rank 1 = best).
 
-    ``tie_method="ordinal"`` breaks ties by original position (deterministic);
-    ``tie_method="min"`` keeps genuine ties, which is what the conventional
-    Borda rule requires.
+    The default ordinal ranking breaks ties by position. Average ranks
+    preserve fractional positions for ties in conventional Borda (M5/C1).
     """
     values = np.asarray(scores, dtype=float)
-    return [
-        int(rank)
-        for rank in stats.rankdata(
-            -values if higher_is_better else values,
-            method=tie_method,
-        )
-    ]
+    return stats.rankdata(
+        -values if higher_is_better else values, method=tie_method
+    ).tolist()
 
 
 def rank_correlation_metrics(
-    reference_rankings: Sequence[int],
-    variant_rankings: Sequence[int],
+    reference_rankings: Sequence[float],
+    variant_rankings: Sequence[float],
     top_k: int = 5,
 ) -> dict[str, float]:
     """Spearman / Kendall / top-k overlap / mean absolute rank displacement."""

@@ -1,48 +1,13 @@
-"""Ablation study for the TODIM-MULTIMOORA framework.
+"""BTMB component ablations and weighting controls for Table 26 and Fig. 14.
 
-Research question (reviewer request)
-------------------------------------
-Justify applying the three MULTIMOORA sub-models (RS, RPS, FMF) to the
-TODIM-derived dominance values instead of the original decision matrix,
-and compare the proposed framework with appropriate ablation baselines.
-
-Ablation variants
------------------
-M0  Full framework (proposed):
-        2-tuple linguistic matrix -> NS -> TODIM dominance matrix
-        -> RS / RPS / FMF -> Borda fusion.
-M1  w/o TODIM (input ablation):
-        NS matrix -> vector normalisation -> RS / RPS / FMF -> Borda.
-        This is classical MULTIMOORA applied to the *original* decision
-        matrix; comparing M0 with M1 isolates the contribution of feeding
-        TODIM dominance values into the three sub-models.
-M2  w/o MULTIMOORA (aggregation ablation):
-        classic TODIM only -- global dominance score per alternative.
-M3  w/o Borda fusion (sub-model ablation), on TODIM dominance values:
-        M3a ratio system only, M3b reference point only,
-        M3c full multiplicative only.
-M4  score-only aggregation (fusion-rule ablation), on TODIM dominance values:
-        RS* - RPS* + FMF*, each component L2-normalised, *without* the
-        rank-position coefficients of the improved Borda rule.
-M5  conventional Borda (fusion-rule ablation), on TODIM dominance values:
-        sum of rank points (m - rank + 1) over the three sub-models, using
-        ranks only and no score information.
-
-Comparison metrics: Spearman's rho and Kendall's tau against M0, top-k
-overlap, and mean absolute rank displacement.
-
-Conventions
------------
-Every ranking is "rank of each learner in the original order", rank 1 = best.
-Every variant carries a ``higher_is_better`` flag for its scores; the flag is
-used to verify that the rankings are consistent with the scores before any
-metric is computed (see ``_check_rank_consistency``).
+The default mode compares M1–M8 with M0. Manuscript mode reproduces M0–M5.
+The separate M8 vs M2 contrast holds the TODIM matrix and additive ordering
+fixed. See docs/ABLATION.md.
 """
 
 from __future__ import annotations
 
 import datetime as dt
-import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
@@ -52,9 +17,15 @@ import pandas as pd
 from scipy import stats
 
 from . import config
-from .borda import borda_rule_calculation
+from .borda import (
+    borda_rule_calculation,
+    borda_terms,
+    conventional_borda_points,
+    l2_normalize,
+    score_only_scores,
+)
 from .data import RAW_DECISION_MATRIX, LinguisticMatrix
-from .linguistic import transform_to_numerical_matrix, vector_normalize
+from .linguistic import vector_normalize
 from .metrics import rank_correlation_metrics, ranks_from_scores
 from .multimoora import (
     full_multiplicative_method,
@@ -64,208 +35,88 @@ from .multimoora import (
     reference_point_method,
 )
 from .pipeline import EvaluationResult, run_framework
-from .todim import calculate_todim_dominance_matrix, todim_global_scores
+from .todim import todim_global_scores
 
 
 @dataclass
 class VariantResult:
-    """Scores and ranks produced by one ablation variant."""
+    """Scores and ranks in original learner order (1 = best)."""
 
     name: str
     description: str
     scores: list[float]
-    rankings: list[int]  # rank of each learner in original order, 1 = best
-    higher_is_better: bool = True  # direction of ``scores`` (False for RPS)
+    rankings: Sequence[float]
+    higher_is_better: bool = True
+    tie_method: str = "ordinal"
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-def _check_rank_consistency(variant: VariantResult, tol: float = 1e-9) -> None:
-    """Fail loudly if a variant's rankings contradict its own scores.
-
-    Ordered by rank, the scores must be monotone (non-increasing when higher
-    is better, non-decreasing otherwise); ties are tolerated. This catches
-    reversed rank direction, "sorted index list" instead of "rank per
-    learner", and 0-based ranks, all of which would otherwise corrupt the
-    correlation metrics silently.
-    """
-    ranks = np.asarray(variant.rankings)
+def _check_rank_consistency(variant: VariantResult) -> None:
+    """Compare with a fresh ranking, including fractional Borda ties."""
     scores = np.asarray(variant.scores, dtype=float)
-    if len(ranks) != len(scores):
-        raise ValueError(f"{variant.name}: {len(ranks)} ranks for {len(scores)} scores")
-    if ranks.min() != 1 or ranks.max() > len(ranks):
-        raise ValueError(
-            f"{variant.name}: ranks must lie in 1..{len(ranks)} with rank 1 "
-            f"present (got min={ranks.min()}, max={ranks.max()})"
-        )
-    diffs = np.diff(scores[np.argsort(ranks, kind="stable")])
-    ok = np.all(diffs <= tol) if variant.higher_is_better else np.all(diffs >= -tol)
-    if not ok:
-        raise ValueError(
-            f"{variant.name}: rankings are inconsistent with scores "
-            f"(check rank direction / ranking format)"
-        )
-
-
-def _unit_norm(values: Sequence[float]) -> np.ndarray:
-    """Plain Euclidean normalisation ``v / ||v||``.
-
-    M4 is defined (as in the paper) with a plain L2 normalisation for *all*
-    three components, including RS; the proposed rule instead applies the
-    min-shifted normalisation to RS.  M4 therefore differs from M0 both in
-    the RS normalisation convention and in the absence of rank coefficients,
-    which is the documented fusion-rule ablation.
-    """
-    v = np.asarray(values, dtype=float)
-    norm = float(np.linalg.norm(v))
-    return v / norm if norm > 0 else np.zeros_like(v)
-
-
-# ---------------------------------------------------------------------------
-# Variant constructors
-# ---------------------------------------------------------------------------
-
-def _variant_m0(result: EvaluationResult) -> VariantResult:
-    return VariantResult(
-        name="M0",
-        description="Full framework: TODIM dominance -> MULTIMOORA (RS+RPS+FMF) -> Borda",
-        scores=result.borda_values,
-        rankings=result.borda_rankings,
+    if not np.isfinite(scores).all():
+        raise ValueError(f"{variant.name}: non-finite scores")
+    expected = ranks_from_scores(
+        scores, higher_is_better=variant.higher_is_better,
+        tie_method=variant.tie_method,
     )
+    if not np.array_equal(variant.rankings, expected):
+        raise ValueError(f"{variant.name}: rankings are inconsistent with scores")
 
 
-def _variant_m1(
-    raw_matrix: LinguisticMatrix,
-    linguistic_terms: dict[str, int],
-    comprehensive_weights: Sequence[float],
+def _aggregate_matrix(
+    name: str,
+    description: str,
+    matrix: Sequence[Sequence[float]],
+    weights: Sequence[float],
 ) -> VariantResult:
-    """MULTIMOORA on the (vector-normalised) original decision matrix."""
-    ns_matrix = transform_to_numerical_matrix(raw_matrix, linguistic_terms)
-    normalised = vector_normalize(ns_matrix)
-    benefit = len(comprehensive_weights)
-    n = len(ns_matrix)
-
-    if np.asarray(normalised, dtype=float).min() <= 0:
-        warnings.warn(
-            "M1: the normalised matrix contains non-positive entries; the full "
-            "multiplicative method degenerates (product 0, ties) for the "
-            "affected learners.",
-            RuntimeWarning,
-            stacklevel=2,
-        )
-
-    rs_values, _, sorted_rs = ratio_system(normalised, comprehensive_weights, benefit)
-    rps_values, _, sorted_rps = reference_point_method(normalised, comprehensive_weights, benefit)
-    fmf_values, _, sorted_fmf = full_multiplicative_method(
-        normalised, comprehensive_weights, benefit
+    """Apply the complete downstream model to a fixed input (M1 or M8)."""
+    values, rankings = [], []
+    for method in (ratio_system, reference_point_method, full_multiplicative_method):
+        scores, _, ordered = method(matrix, weights, len(weights))
+        values.append(scores)
+        rankings.append(rankings_from_sorted_results(ordered, len(matrix)))
+    scores, _, ordered = borda_rule_calculation(values, rankings)
+    return VariantResult(
+        name, description, scores, rankings_from_sorted_results(ordered, len(matrix))
     )
 
+
+def _fusion_variants(result: EvaluationResult, mode: str) -> list[VariantResult]:
+    """Change only the fusion, retaining all M0 component scores and ranks."""
+    values = [result.ratio_values, result.reference_values, result.multiplicative_values]
     rankings = [
-        rankings_from_sorted_results(sorted_rs, n),
-        rankings_from_sorted_results(sorted_rps, n),
-        rankings_from_sorted_results(sorted_fmf, n),
+        result.ratio_rankings, result.reference_rankings, result.multiplicative_rankings,
     ]
-    borda_values, _, sorted_borda = borda_rule_calculation(
-        [rs_values, rps_values, fmf_values], rankings
-    )
-    return VariantResult(
-        name="M1",
-        description="w/o TODIM: MULTIMOORA (RS+RPS+FMF) -> Borda on the original "
-        "decision matrix (classical MULTIMOORA)",
-        scores=borda_values,
-        rankings=rankings_from_sorted_results(sorted_borda, n),
-    )
-
-
-def _variant_m2(
-    raw_matrix: LinguisticMatrix,
-    linguistic_terms: dict[str, int],
-    todim_weights: Sequence[float],
-    loss_attenuation_factor: float,
-) -> VariantResult:
-    """Classic TODIM only: rank by the global dominance score."""
-    dominance = calculate_todim_dominance_matrix(
-        raw_matrix, linguistic_terms, todim_weights, loss_attenuation_factor
-    )
-    global_scores = todim_global_scores(dominance)
-    return VariantResult(
-        name="M2",
-        description="w/o MULTIMOORA: classic TODIM global dominance only",
-        scores=global_scores,
-        rankings=ranks_from_scores(global_scores),
-    )
-
-
-def _variant_m3(result: EvaluationResult) -> list[VariantResult]:
-    """Single sub-models applied to the TODIM dominance values."""
-    return [
+    if mode == "manuscript":
+        # Original Table 26 uses plain L2 on RS, unlike S1 in Table 24.
+        rs, rp, fmf = (np.asarray(l2_normalize(column)) for column in values)
+        scores = (rs - rp + fmf).tolist()
+        description = "Scores only (unshifted RS)"
+        tie_method = "min"
+    else:
+        scores = score_only_scores(values)
+        description = "Scores only (S1)"
+        tie_method = "average"
+    points = conventional_borda_points(rankings)
+    variants = [
+        VariantResult("M4", description, scores, ranks_from_scores(scores)),
         VariantResult(
-            name="M3a",
-            description="w/o RPS & FMF: ratio system only, on TODIM dominance values",
-            scores=result.ratio_values,
-            rankings=result.ratio_rankings,
-        ),
-        VariantResult(
-            name="M3b",
-            description="w/o RS & FMF: reference point method only, on TODIM dominance values",
-            scores=result.reference_values,
-            rankings=result.reference_rankings,
-            higher_is_better=False,  # RPS: smaller distance to the reference point is better
-        ),
-        VariantResult(
-            name="M3c",
-            description="w/o RS & RPS: full multiplicative method only, on TODIM dominance values",
-            scores=result.multiplicative_values,
-            rankings=result.multiplicative_rankings,
+            "M5", "Conventional Borda rank points", points,
+            ranks_from_scores(points, tie_method=tie_method), tie_method=tie_method,
         ),
     ]
+    if mode == "manuscript":
+        return variants
 
+    # Drop one signed term, without re-ranking or re-scaling the other two.
+    terms = borda_terms(values, rankings)
+    for j, (name, component) in enumerate(zip(("M7a", "M7b", "M7c"), ("RS", "RP", "FMF"))):
+        scores = [sum(row[:j] + row[j + 1:]) for row in terms]
+        variants.append(VariantResult(
+            name, f"Omit {component} from Eq. (17)", scores, ranks_from_scores(scores)
+        ))
+    return variants
 
-def _variant_m4(result: EvaluationResult) -> VariantResult:
-    """Score-only aggregation: RS* - RPS* + FMF*, no rank coefficients.
-
-    Same vector normalisation and same signs as the improved Borda rule
-    (RPS is a distance, hence subtracted); the only thing removed relative
-    to M0 is the rank-position weighting.
-    """
-    rs = _unit_norm(result.ratio_values)
-    rp = _unit_norm(result.reference_values)
-    fmf = _unit_norm(result.multiplicative_values)
-    scores = (rs - rp + fmf).tolist()
-    return VariantResult(
-        name="M4",
-        description="score-only aggregation: RS* - RPS* + FMF* (L2-normalised, "
-        "no rank coefficients) on TODIM dominance values",
-        scores=scores,
-        rankings=ranks_from_scores(scores),
-    )
-
-
-def _variant_m5(result: EvaluationResult) -> VariantResult:
-    """Conventional Borda: rank points only, no score information."""
-    m = len(result.ratio_rankings)
-    points = [
-        (m - a + 1) + (m - b + 1) + (m - c + 1)
-        for a, b, c in zip(
-            result.ratio_rankings,
-            result.reference_rankings,
-            result.multiplicative_rankings,
-        )
-    ]
-    return VariantResult(
-        name="M5",
-        description="conventional Borda: sum of rank points (m - rank + 1) over "
-        "RS/RPS/FMF on TODIM dominance values; ties retained",
-        scores=[float(p) for p in points],
-        rankings=ranks_from_scores(points, tie_method="min"),
-    )
-
-
-# ---------------------------------------------------------------------------
-# Study driver
-# ---------------------------------------------------------------------------
 
 def run_ablation_study(
     raw_matrix: LinguisticMatrix = RAW_DECISION_MATRIX,
@@ -275,70 +126,104 @@ def run_ablation_study(
     loss_attenuation_factor: float = config.LOSS_ATTENUATION_FACTOR,
     output_dir: Path = config.ABLATION_RESULTS_DIR,
     make_figures: bool = True,
+    *,
+    mode: str = "revised",
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Run all ablation variants and persist rankings, metrics and figures."""
-    output_dir.mkdir(parents=True, exist_ok=True)
+    """Return ranks and metrics relative to M0.
 
-    framework = run_framework(
-        raw_matrix=raw_matrix,
-        linguistic_terms=linguistic_terms,
-        todim_weights=todim_weights,
-        comprehensive_weights=comprehensive_weights,
+    The revised study writes directly to output_dir. The earlier M0–M5
+    protocol writes to its manuscript subdirectory to keep outputs distinct.
+    """
+    if mode not in ("revised", "manuscript"):
+        raise ValueError("mode must be 'revised' or 'manuscript'")
+    output_dir = Path(output_dir)
+    if mode == "manuscript":
+        output_dir = output_dir / mode
+    output_dir.mkdir(parents=True, exist_ok=True)
+    n = len(comprehensive_weights)
+    if not n or len(todim_weights) != n or any(len(row) != n for row in raw_matrix):
+        raise ValueError("Each weight vector must match the number of criteria.")
+    full = run_framework(
+        raw_matrix=raw_matrix, linguistic_terms=linguistic_terms,
+        todim_weights=list(todim_weights), comprehensive_weights=list(comprehensive_weights),
         loss_attenuation_factor=loss_attenuation_factor,
     )
-
-    variants: list[VariantResult] = [
-        _variant_m0(framework),
-        _variant_m1(raw_matrix, linguistic_terms, comprehensive_weights),
-        _variant_m2(raw_matrix, linguistic_terms, todim_weights, loss_attenuation_factor),
-        *_variant_m3(framework),
-        _variant_m4(framework),
-        _variant_m5(framework),
+    totals = todim_global_scores(full.dominance_matrix)
+    m4, m5, *omissions = _fusion_variants(full, mode)
+    variants = [
+        VariantResult("M0", "Full framework", full.borda_values, full.borda_rankings),
+        _aggregate_matrix(
+            "M1", "Vector-normalized assessments in place of TODIM dominance",
+            vector_normalize(full.numerical_matrix), comprehensive_weights,
+        ),
+        VariantResult("M2", "Global TODIM sum", totals, ranks_from_scores(totals)),
+        VariantResult("M3a", "RS alone", full.ratio_values, full.ratio_rankings),
+        VariantResult(
+            "M3b", "RP alone", full.reference_values, full.reference_rankings,
+            higher_is_better=False,
+        ),
+        VariantResult(
+            "M3c", "FMF alone", full.multiplicative_values, full.multiplicative_rankings,
+        ),
+        m4, m5,
     ]
-
-    # Verify rank direction/format of every variant before computing metrics.
-    for v in variants:
-        _check_rank_consistency(v)
+    if mode == "revised":
+        uniform = [1 / n] * n
+        equal = run_framework(
+            raw_matrix=raw_matrix, linguistic_terms=linguistic_terms,
+            todim_weights=uniform, comprehensive_weights=uniform,
+            loss_attenuation_factor=loss_attenuation_factor,
+        )
+        variants.extend([
+            VariantResult(
+                "M6", "Uniform weights at both stages", equal.borda_values, equal.borda_rankings,
+            ),
+            *omissions,
+            _aggregate_matrix(
+                "M8", "Uniform weights in MULTIMOORA only", full.dominance_matrix, uniform,
+            ),
+        ])
+    for variant in variants:
+        _check_rank_consistency(variant)
 
     learner_index = [learner_name(i) for i in range(len(raw_matrix))]
+    ranking_table = pd.DataFrame({v.name: v.rankings for v in variants}, index=learner_index)
+    score_table = pd.DataFrame({v.name: v.scores for v in variants}, index=learner_index)
+    metrics_table = pd.DataFrame([
+        {
+            "variant": v.name,
+            "description": v.description,
+            **rank_correlation_metrics(full.borda_rankings, v.rankings),
+        }
+        for v in variants[1:]
+    ]).set_index("variant")
 
-    ranking_table = pd.DataFrame(
-        {v.name: v.rankings for v in variants}, index=learner_index
-    )
-    score_table = pd.DataFrame(
-        {v.name: v.scores for v in variants}, index=learner_index
-    )
-
-    metric_rows = []
-    for v in variants[1:]:
-        row = {"variant": v.name, "description": v.description}
-        row.update(rank_correlation_metrics(variants[0].rankings, v.rankings))
-        metric_rows.append(row)
-    metrics_table = pd.DataFrame(metric_rows).set_index("variant")
-
-    # Pairwise agreement among the three sub-models (justifies the fusion).
     sub_pairs = [("M3a", "M3b"), ("M3a", "M3c"), ("M3b", "M3c")]
-    rank_map = {v.name: v.rankings for v in variants}
-    submodel_agreement = pd.DataFrame(
-        [
-            {
-                "pair": f"{a} vs {b}",
-                "spearman_rho": round(
-                    float(stats.spearmanr(rank_map[a], rank_map[b])[0]), 4
-                ),
-            }
-            for a, b in sub_pairs
-        ]
-    ).set_index("pair")
+    submodel_agreement = pd.DataFrame([
+        {
+            "pair": f"{a} vs {b}",
+            "spearman_rho": round(float(stats.spearmanr(ranking_table[a], ranking_table[b])[0]), 4),
+        }
+        for a, b in sub_pairs
+    ]).set_index("pair")
 
     timestamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-    ranking_table.to_csv(output_dir / f"ablation_rankings_{timestamp}.csv")
-    score_table.to_csv(output_dir / f"ablation_scores_{timestamp}.csv")
+    tables = {
+        "rankings": ranking_table,
+        "scores": score_table,
+        "metrics_vs_M0": metrics_table,
+        "submodel_agreement": submodel_agreement,
+    }
+    if mode == "revised":
+        # A different reference, kept separate from Table 26 and Fig. 14.
+        tables["M8_vs_M2"] = pd.DataFrame([{
+            "variant": "M8", "reference": "M2",
+            **rank_correlation_metrics(ranking_table["M2"], ranking_table["M8"]),
+        }]).set_index("variant")
     with pd.ExcelWriter(output_dir / f"ablation_results_{timestamp}.xlsx") as writer:
-        ranking_table.to_excel(writer, sheet_name="rankings")
-        score_table.to_excel(writer, sheet_name="scores")
-        metrics_table.to_excel(writer, sheet_name="metrics_vs_M0")
-        submodel_agreement.to_excel(writer, sheet_name="submodel_agreement")
+        for name, table in tables.items():
+            table.to_excel(writer, sheet_name=name)
+            table.to_csv(output_dir / f"ablation_{name}_{timestamp}.csv")
 
     if make_figures:
         _plot_ablation(ranking_table, metrics_table, output_dir, timestamp)
@@ -356,45 +241,45 @@ def _plot_ablation(
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib.colors import LinearSegmentedColormap
 
-    fig, axes = plt.subplots(1, 2, figsize=(15, 6.5))
+    fig, (heat, bars) = plt.subplots(
+        1, 2, figsize=(13, 8), gridspec_kw={"width_ratios": [1.5, 1]},
+        layout="constrained",
+    )
+    data = ranking_table.to_numpy(dtype=float)
+    cmap = LinearSegmentedColormap.from_list("ranks", ["#0c5769", "#f2f8f9"])
+    image = heat.imshow(data, aspect="auto", cmap=cmap, vmin=1, vmax=len(data))
+    heat.set_xticks(range(data.shape[1]), ranking_table.columns)
+    heat.set_yticks(range(len(data)), ranking_table.index)
+    heat.set_title("(a) Learner ranks", loc="left", pad=16)
+    ties = "average" if "M8" in ranking_table else "minimum"
+    heat.set_xlabel(f"Rank 1 is best. Tied Borda totals receive {ties} ranks.", labelpad=12)
+    for (i, j), value in np.ndenumerate(data):
+        heat.text(
+            j, i, f"{value:g}", ha="center", va="center", fontsize=10,
+            color="white" if image.norm(value) < 0.4 else "#102839",
+        )
 
-    # (a) Ranking heat-map across variants.
-    ax = axes[0]
-    data = ranking_table.to_numpy()
-    im = ax.imshow(data, aspect="auto", cmap="RdYlGn_r")
-    ax.set_xticks(range(ranking_table.shape[1]), ranking_table.columns, rotation=30)
-    ax.set_yticks(range(ranking_table.shape[0]), ranking_table.index)
-    ax.set_title("(a) Rankings of the proposed framework and ablation variants")
-    ax.set_xlabel("Variant")
-    ax.set_ylabel("Learner")
-    for i in range(data.shape[0]):
-        for j in range(data.shape[1]):
-            ax.text(
-                j, i, int(data[i, j]), ha="center", va="center",
-                fontsize=6, color="black",
-            )
-    fig.colorbar(im, ax=ax, label="Rank")
-
-    # (b) Rank-correlation metrics vs. the full framework (M0).
-    ax = axes[1]
-    x = np.arange(len(metrics_table))
-    width = 0.35
-    ax.bar(x - width / 2, metrics_table["spearman_rho"], width, label="Spearman $\\rho$")
-    ax.bar(x + width / 2, metrics_table["kendall_tau"], width, label="Kendall $\\tau$")
-    ax.set_xticks(x, metrics_table.index)
-    # Lower bound follows the data so that negative correlations are not clipped.
-    lower = min(
-        0.0, float(metrics_table[["spearman_rho", "kendall_tau"]].min().min())
-    ) - 0.05
-    ax.set_ylim(lower, 1.05)
-    ax.axhline(1.0, color="grey", linestyle="--", linewidth=0.8)
-    ax.axhline(0.0, color="black", linewidth=0.6)
-    ax.set_ylabel("Rank correlation with M0 (full framework)")
-    ax.set_title("(b) Agreement of each ablation variant with M0")
-    ax.legend()
-
-    fig.tight_layout()
+    y = np.arange(len(metrics_table))
+    for offset, key, label, color in [
+        (-0.18, "spearman_rho", "Spearman ρ", "#116978"),
+        (0.18, "kendall_tau", "Kendall τ-b", "#c96330"),
+    ]:
+        group = bars.barh(y + offset, metrics_table[key], 0.31, label=label, color=color)
+        bars.bar_label(group, fmt="%.4f", padding=4, fontsize=9)
+    bars.set_yticks(y, metrics_table.index)
+    bars.set_ylim(len(y) - 0.45, -0.55)
+    lower = min(0.0, metrics_table[["spearman_rho", "kendall_tau"]].min().min())
+    bars.set_xticks(np.arange(-1 if lower < 0 else 0, 1.01, 0.25))
+    bars.set_xlim(lower - 0.21 if lower < 0 else 0, 1.21)
+    bars.set_title("(b) Rank agreement with M0", loc="left", pad=16)
+    bars.set_axisbelow(True)
+    bars.grid(axis="x", color="#d2dfe4", linewidth=0.7)
+    bars.legend(loc="upper center", bbox_to_anchor=(0.5, -0.035), ncol=2, frameon=False)
+    for ax in (heat, bars):
+        ax.spines[:].set_visible(False)
+        ax.tick_params(length=0, pad=7)
     fig.savefig(output_dir / f"ablation_comparison_{timestamp}.png", dpi=300)
     fig.savefig(output_dir / f"ablation_comparison_{timestamp}.svg")
     plt.close(fig)

@@ -1,109 +1,111 @@
-# Ablation Study: Why Apply the MULTIMOORA Sub-models to TODIM-Derived Dominance Values?
+# Ablation study for Table 26 and Fig. 14
 
-This document answers the reviewer request:
+Run `python scripts/run_ablation.py` from the repository root. The default
+case uses 20 learners, six benefit criteria and θ = 2. The input data and
+both weight vectors come from the same configuration as the main evaluation.
+Rank 1 denotes the best learner.
 
-> *Justify applying the three MULTIMOORA submodels to TODIM-derived dominance
-> values rather than the original decision matrix. Compare the proposed
-> framework with appropriate ablation baselines.*
+## Choosing the version
 
-All results below are reproducible with `python scripts/run_ablation.py`
-(tables in `results/ablation/*.csv` / `*.xlsx`, figure
-`ablation_comparison_*.png/.svg`).
+| Command | Variants | M4 RS normalization | M5 ties | Directory |
+|---|---|---|---|---|
+| `python scripts/run_ablation.py` | M0–M8 | Minimum shift, then L2 | Average rank | `results/ablation/` |
+| `python scripts/run_ablation.py --mode manuscript` | M0–M5 | Direct L2 | Minimum rank | `results/ablation/manuscript/` |
 
-## 1. Ablation design
+In Python, use `run_ablation_study(mode="revised")` (default) or
+`run_ablation_study(mode="manuscript")`. The latter reproduces the earlier
+Section 6.3 numbers. M4 in that version has ρ = 0.9880, τ-b = 0.9474,
+top-five overlap = 1.0 and MARC = 0.5. Its M5 ties are displayed as 13
+and 9 in Fig. 14. All other Table 26 metrics through M5 match the revised
+results. This mode omits M6–M8 and the M8 vs M2 control. Both versions
+use the same M0. The figures retain their respective rank values in a
+common layout.
 
-| Variant | TODIM dominance | MULTIMOORA sub-models | Fusion | Purpose |
-|---------|-----------------|-----------------------|--------|---------|
-| **M0** (proposed) | ✔ | RS + RPS + FMF | Borda | Full framework |
-| **M1** | ✘ (original NS matrix, vector-normalised) | RS + RPS + FMF | Borda | **Input ablation** — isolates the effect of feeding dominance values instead of the original decision matrix (equivalent to classical MULTIMOORA) |
-| **M2** | ✔ | ✘ (global dominance sum only) | — | **Aggregation ablation** — classic TODIM only |
-| **M3a** | ✔ | RS only | — | Sub-model ablation |
-| **M3b** | ✔ | RPS only | — | Sub-model ablation |
-| **M3c** | ✔ | FMF only | — | Sub-model ablation |
-| **M4** | ✔ | RS + RPS + FMF | score-only fusion `RS* − RPS* + FMF*` (no rank coefficients) | Fusion-rule ablation |
-| **M5** | ✔ | RS + RPS + FMF | conventional Borda rank points only | Fusion-rule ablation |
+## Revised design
 
-M4 uses a plain L2 normalisation for all three components (as specified for
-this ablation in the paper), whereas M0 applies the min-shifted L2
-normalisation to RS; M5 discards the component scores entirely and keeps only
-the ranks.
+M0 uses criterion-level TODIM dominance, the ratio system (RS), reference
+point method (RP, also called RPS in the code), full multiplicative form
+(FMF), and score–rank Borda aggregation. The following table reports agreement
+with M0. MARC is the mean absolute rank change in positions. Top-5 overlap
+is the intersection size divided by five. No ties cross the fifth position
+in this dataset.
 
-## 2. Results
+| Variant | Change | Spearman ρ | Kendall τ-b | Top-5 overlap | MARC |
+|---|---|---:|---:|---:|---:|
+| M1 | Vector-normalized assessments in place of dominance | 0.9504 | 0.8526 | 1.0 | 1.2 |
+| M2 | Global TODIM row sum | 0.7068 | 0.5263 | 0.6 | 3.4 |
+| M3a | RS alone | 0.8947 | 0.7263 | 0.8 | 2.0 |
+| M3b | RP alone | 0.9353 | 0.8211 | 0.8 | 1.4 |
+| M3c | FMF alone | 0.9263 | 0.7895 | 0.8 | 1.4 |
+| M4 | Scores only (S1) | 0.9925 | 0.9579 | 1.0 | 0.3 |
+| M5 | Conventional Borda points (C1) | 0.9902 | 0.9630 | 1.0 | 0.4 |
+| M6 | Uniform weights in TODIM and MULTIMOORA | 0.8692 | 0.6947 | 0.8 | 2.3 |
+| M7a | Omit RS | 0.9654 | 0.9158 | 0.8 | 0.7 |
+| M7b | Omit RP | 0.9368 | 0.8105 | 1.0 | 1.3 |
+| M7c | Omit FMF | 0.9895 | 0.9368 | 1.0 | 0.6 |
+| M8 | Uniform weights in MULTIMOORA only | 0.6932 | 0.5263 | 0.6 | 3.5 |
 
-Rank-correlation metrics of each variant against the full framework M0
-(20 learners × 6 criteria, θ = 2):
+## What each comparison measures
 
-| Variant | Spearman ρ | Kendall τ | Top-5 overlap | Mean |Δrank| |
-|---------|-----------|-----------|---------------|--------------|
-| M1 (w/o TODIM) | 0.9504 | 0.8526 | 1.00 | 1.20 |
-| M2 (TODIM only) | 0.7068 | 0.5263 | 0.60 | 3.40 |
-| M3a (RS only) | 0.8947 | 0.7263 | 0.80 | 2.00 |
-| M3b (RPS only) | 0.9353 | 0.8211 | 0.80 | 1.40 |
-| M3c (FMF only) | 0.9263 | 0.7895 | 0.80 | 1.40 |
-| M4 (score-only fusion) | 0.9880 | 0.9474 | 1.00 | 0.50 |
-| M5 (conventional Borda) | 0.9902 | 0.9630 | 1.00 | 0.40 |
+**Input representation.** M1 vector-normalizes each column of the numerical
+assessment matrix. It retains the downstream weights, the positive shift in
+FMF and the full Borda aggregation. The change includes the scale of the
+input. Stud1, Stud2, Stud16 and Stud18 move by three or four places, while
+the five highest-ranked learners remain the same.
 
-Pairwise agreement of the three sub-models on the dominance values:
-ρ(M3a, M3b) = 0.7203, ρ(M3a, M3c) = 0.8346, ρ(M3b, M3c) = 0.8226.
+**Global and component rankings.** M2 sums the entries of each row of the
+M0 dominance matrix. This removes both the second weighting stage and
+multi-component fusion. M3a–c rank learners directly by each component.
+Higher scores are better for RS and FMF. Smaller deviations are better for
+RP. The three pairwise Spearman correlations are 0.7203 (RS, RP), 0.8346
+(RS, FMF), and 0.8226 (RP, FMF).
 
-Representative rank changes M1 → M0 (original matrix → dominance values):
-Stud1 9 → 12, Stud2 7 → 11, Stud12 4 → 3, Stud16 10 → 6, Stud18 12 → 8.
-The top performer (Stud8) and the bottom performer (Stud20) are stable,
-while the midfield — where loss-averse pairwise discrimination matters
-most — is reordered.
+**Scores and ranks.** M4 and S1 use the same score-only function. RS is
+shifted by its minimum before L2 normalization. RP and FMF use direct L2
+normalization. The score is `RS* - RP* + FMF*`. Earlier M4 results used
+unshifted RS, changing both the normalization and the rank coefficients.
+The revised M4 removes only the rank coefficients. M5 and C1 sum
+`m - rank + 1` over the three component ranks. Tied point totals receive
+average positions (Stud4 and Stud6 at 13.5, Stud9 and Stud17 at 9.5).
+All other benchmark rankings are untied. See the
+[aggregation comparison](AGGREGATION_COMPARISON.md).
 
-## 3. Justification
+**Weighting.** M6 recomputes the dominance matrix and all subsequent scores
+with equal criterion weights (1/6 here). M8 reuses the M0 dominance matrix
+and replaces only the MULTIMOORA weights. M8 vs M0 thus measures sensitivity
+to the second use of criterion weights.
 
-**(1) Behavioural information is lost on the original matrix.**
-The TODIM dominance values encode prospect-theory loss aversion
-(θ = 2): losses relative to peers are penalised more than equivalent gains
-are rewarded. Applying RS/RPS/FMF directly to the original decision matrix
-(variant M1) treats all criteria differences symmetrically and discards
-exactly the behavioural effect the framework is designed to capture.
-The observed M1–M0 discrepancy (ρ = 0.950, mean |Δrank| = 1.2) confirms
-that the dominance layer is not a redundant transformation but a
-material modelling decision.
+**Individual terms.** M7a–c each omit one signed contribution to Eq. (17)
+before rounding the fused score. The two retained terms keep their original
+normalized scores, ranks and denominator. M7a brings Stud16 into the top five
+in place of Stud19. M7b moves Stud2 from 11th to 6th. M7c leaves the top five
+unchanged and moves learners by 0.6 positions on average.
 
-**(2) Commensurability of the sub-model inputs.**
-TODIM dominance values are dimensionless, pairwise and computed on a common
-scale across criteria, so they can be aggregated directly by the weighted
-arithmetic (RS), minimax deviation (RPS) and weighted geometric (FMF)
-operators without an additional normalisation convention. In contrast,
-classical MULTIMOORA on the raw matrix (M1) first requires a vector
-normalisation whose arbitrary choice already perturbs the input; on
-dominance values this extra degree of freedom disappears, and the FMF
-positivity shift (value − min + 1) is well defined for the signed
-dominance scale.
+## Separate comparison with M2
 
-**(3) The three sub-models provide complementary, non-redundant views.**
-On dominance values the pairwise sub-model correlations are only moderate
-(ρ down to 0.72 between RS and RPS): RS captures the overall weighted
-superiority, RPS captures the worst-case deviation from the ideal
-alternative, and FMF penalises unbalanced criterion profiles
-multiplicatively. No single sub-model reproduces M0 (M3a–M3c deviate from
-M0 with ρ ≤ 0.94 and top-5 overlap of 0.8 for all three), so fusing them
-is necessary for a robust consensus ranking.
+With equal outer weights and six benefit criteria, the M8 RS score equals
+the M2 row sum divided by six before rounding. Their additive rankings agree
+in this dataset. The M8 vs M2 comparison measures the combined change from
+adding RP and FMF and applying score–rank fusion at fixed additive ordering.
 
-**(4) The improved Borda fusion is not equivalent to simpler fusion rules.**
-Both fusion-rule baselines are close to M0 — score-only fusion M4 gives
-ρ = 0.988 with a mean displacement of 0.5 positions, and conventional Borda
-M5 gives ρ = 0.990 with 0.4 positions — but neither reproduces M0's
-ordering. The proposed rule combines the normalised component scores with
-rank-position coefficients, which damps the influence of outlying sub-model
-scores (notably the signed RPS deviations). This is the documented
-fusion-rule ablation: the combination of score magnitudes and rank
-positions is what yields the published consensus ranking.
+| Variant | Reference | Spearman ρ | Kendall τ-b | Top-5 overlap | MARC |
+|---|---|---:|---:|---:|---:|
+| M8 | M2 | 0.8511 | 0.6842 | 0.8 | 2.5 |
 
-**(5) MULTIMOORA triangulation dominates one-shot aggregation.**
-Classic TODIM (M2) — a single weighted sum of dominance values — is the
-weakest baseline (ρ = 0.707, top-5 overlap 0.60). Subjecting the
-dominance matrix to three structurally different sub-models and a rank
-fusion therefore contributes substantial discriminative robustness beyond
-what the TODIM layer alone provides.
+These statistics describe sensitivity of rankings within this cohort.
+Independent evidence would be needed to assess educational accuracy.
 
-**Conclusion.** Each layer of the framework is empirically load-bearing:
-the TODIM dominance transformation (M0 vs M1), the triple sub-model
-aggregation (M0 vs M2 and M3a–c), and the improved Borda fusion
-(M0 vs M4 and M5) each change the final ranking in a systematic,
-non-trivial way, and only their combination yields the proposed consensus
-result.
+## Outputs
+
+The function `run_ablation_study()` returns the ranking table and the
+metrics relative to M0. It writes timestamped files in `results/ablation/`.
+The Excel workbook has five sheets, each also available as a CSV.
+
+- `rankings` and `scores` contain one row per learner and one column per variant.
+- `metrics_vs_M0` contains the twelve comparisons for Table 26.
+- `M8_vs_M2` contains the separate comparison with global TODIM.
+- `submodel_agreement` contains the pairwise component correlations.
+
+The PNG and SVG figures show the ranks and correlations with M0. Use
+`make_figures=False` in Python to produce just the tables. Run
+`python -m unittest discover -s tests -v` to check the results.

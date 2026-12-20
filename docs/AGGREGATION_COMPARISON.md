@@ -15,8 +15,8 @@ or alternatively weighted aggregation rules?
 | ID | Aggregation strategy |
 |---|---|
 | **P0** | Proposed improved Borda aggregation: normalised component scores combined with component-rank coefficients |
-| **C1** | Conventional Borda: rank points only, with no component-score information |
-| **S1** | Score-only aggregation: `RS* - RPS* + FMF*`, with no rank coefficients |
+| **C1** | Conventional Borda: rank points only, with average ranks for tied totals (M5) |
+| **S1** | Score-only aggregation: `RS* - RPS* + FMF*`, with no rank coefficients (M4) |
 | **W1** | Equal component weighting `(1/3, 1/3, 1/3)`, retaining rank coefficients |
 | **W2** | RS emphasis `(0.50, 0.25, 0.25)`, retaining rank coefficients |
 | **W3** | RPS emphasis `(0.25, 0.50, 0.25)`, retaining rank coefficients |

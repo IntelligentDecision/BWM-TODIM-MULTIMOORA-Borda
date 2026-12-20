@@ -5,8 +5,8 @@ framework for learning-effect evaluation in online English teaching with
 2-tuple linguistic information, together with the three comparison studies
 requested during review:
 
-- an **ablation study** that justifies applying the three MULTIMOORA sub-models
-  to TODIM-derived dominance values rather than to the original decision matrix;
+- an **ablation study** measuring how the input representation, criterion
+  weights, individual MULTIMOORA components and fusion rule affect ranks,
 - an **aggregation-strategy comparison** of the improved Borda rule against
   conventional Borda, score-only fusion and alternative component weightings;
 - a **unified sorting-method comparison** against TODIMSort, MULTIMOORASort and
@@ -49,7 +49,7 @@ Criteria weights are derived with the Best–Worst Method
 │   ├── multimoora.py           # RS, RPS, FMF sub-models
 │   ├── borda.py                # improved Borda fusion + classification
 │   ├── metrics.py              # rank / classification agreement metrics
-│   ├── ablation.py             # variants M0–M5 and their metrics
+│   ├── ablation.py             # variants M0–M8 and their metrics
 │   ├── aggregation.py          # aggregation-strategy comparison (P0, C1, S1, W1–W4)
 │   ├── pipeline.py             # end-to-end evaluation + report writer
 │   └── utils.py                # result logger
@@ -83,8 +83,11 @@ pip install -r requirements.txt
 # 1) Main evaluation: rankings, Borda scores, level classification report
 python scripts/run_evaluation.py
 
-# 2) Ablation study (Tables M1–M5 + figure)
+# 2) Revised ablation study (M0–M8, Table 26 and Fig. 14)
 python scripts/run_ablation.py
+
+# Optional reproduction of the earlier manuscript (M0–M5)
+python scripts/run_ablation.py --mode manuscript
 
 # 3) Aggregation-strategy comparison (P0, C1, S1, W1–W4)
 python scripts/run_aggregation_comparison.py
@@ -147,15 +150,19 @@ Final ranking = [12, 11, 2, 14, 17, 13, 18, 1, 9, 15, 19, 3, 7, 16, 4, 6, 10, 8,
 
 ### Ablation study (summary)
 
-The full framework (**M0**) is compared with classical MULTIMOORA on the
-original decision matrix (**M1**), classic TODIM only (**M2**), single
-sub-models on dominance values (**M3a–c**), score-only fusion (**M4**) and
-conventional Borda (**M5**).  M1–M0 differ substantially (Spearman
-ρ = 0.9504, mean absolute rank displacement 1.2 positions), no single
-sub-model reproduces M0 (ρ ≤ 0.9353), and the simpler fusion rules stay
-close but are not identical (M4: ρ = 0.9880; M5: ρ = 0.9902).  Full design,
-numbers and the theoretical justification are in
-[docs/ABLATION.md](docs/ABLATION.md).
+The default `revised` mode writes to `results/ablation/`. The optional
+`manuscript` mode writes the original seven comparisons to
+`results/ablation/manuscript/`, using unshifted RS for M4 (ρ = 0.9880)
+and minimum ranks for tied M5 totals.
+
+The revised study compares M0 with twelve variants covering input representation
+(M1), global TODIM (M2), individual components (M3a–c), score-only and
+rank-only fusion (M4 and M5), uniform weighting throughout (M6), omission
+of each component (M7a–c), and uniform weighting after TODIM (M8).
+M4 matches S1 (Spearman ρ = 0.9925). M5 matches C1 (ρ = 0.9902).
+M8 has ρ = 0.6932 with M0 and ρ = 0.8511 with M2. These comparisons
+use separate tables. See [docs/ABLATION.md](docs/ABLATION.md) for the
+design and results.
 
 ### Aggregation-strategy comparison (summary)
 
@@ -218,9 +225,8 @@ for the full protocol and results.
 
 **This revision**
 
-5. Added ablation variant M5 (conventional Borda) and updated
-   `docs/ABLATION.md` to the final M4/M5 values; the ablation tables now match
-   `scripts/run_ablation.py` exactly.
+5. Aligned M4 with the score-only comparison, used midranks for tied
+   conventional Borda totals, and added M6, M7a–c and M8 controls.
 6. Aggregation comparison confirmed against the published Tables 22–24
    (see `docs/AGGREGATION_COMPARISON.md`); its values are now pinned by the
    regression tests.
