@@ -24,20 +24,20 @@ framework.  The proposed aggregation is
     + FMF* (m - r_FMF + 1) / D,
 
 where ``m`` is the number of learners, ``r_j`` is a component rank and
-``D = m(m + 1) / 2``.  Alternative component weightings use
-
-    w_RS  RS* (m - r_RS + 1) / D  -  w_RPS  RPS* r_RPS / D
-    + w_FMF  FMF* (m - r_FMF + 1) / D,
-
-with non-negative weights summing to one.  Conventional Borda uses
+``D = m(m + 1) / 2``.  Alternative component weightings retain the P0 scale:
+their three non-negative weights have arithmetic mean one.  Thus W1
+(1/3,1/3,1/3) is identical to P0, while W2--W4 use (1.5,0.75,0.75),
+(0.75,1.5,0.75) and (0.75,0.75,1.5), respectively.  Keeping this scale is
+important because Rule-01 classifies rounded four-decimal scores against
+rounded four-decimal boundaries; an arbitrary rescaling can move a learner
+on a boundary.  Conventional Borda uses
 ``(m - r_RS + 1) + (m - r_RPS + 1) + (m - r_FMF + 1)`` and score-only
 aggregation uses ``RS* - RPS* + FMF*``.
 
-Two classification agreements are reported.  ``*_own_threshold`` uses the
-pipeline's Rule-01 boundaries recomputed from each variant's own maximum
-score.  ``*_fixed_threshold`` applies the proposed variant's Rule-01
-internal cutoffs to every variant. This diagnostic is sensitive to the scale
-of the scores. The final category extends above the maximum P0 score.
+Classification agreement uses the pipeline's Rule-01 boundaries recomputed
+from each variant's own maximum score.  A common fixed-threshold analysis is
+not reported: it would require an externally specified threshold vector and
+is not part of the final manuscript comparison.
 """
 
 from __future__ import annotations
@@ -96,7 +96,6 @@ class AggregationComparisonResult:
     classification_labels: pd.DataFrame
     metrics: pd.DataFrame
     output_dir: Path
-    fixed_labels: pd.DataFrame
 
 
 # ---------------------------------------------------------------------------
@@ -119,6 +118,12 @@ def _rank_weighted_component_score(
     if weights.shape != (3,) or np.any(weights < 0) or not np.any(weights > 0):
         raise ValueError("Component weights must be three non-negative values, not all zero.")
     weights = weights / weights.sum()
+    # P0 is the equal-weight reference, where all three weights equal 1.
+    # The supplied component weights are fractions summing to one, so restore
+    # the P0 scale by multiplying by 3.  This is not cosmetic: Rule-01 rounds
+    # both scores and boundaries to four decimals, hence dividing the whole
+    # score vector by 3 can move a borderline learner to another level.
+    weights = 3.0 * weights
 
     rs, rps, fmf = (np.asarray(values) for values in components)
     rs_rank, rps_rank, fmf_rank = (np.asarray(r, dtype=int) for r in rankings)
@@ -315,15 +320,6 @@ def run_aggregation_comparison(
         {variant.name: variant.labels for variant in variants}, index=learner_index
     )
 
-    # The last boundary is the upper endpoint of the last class. Extending
-    # this endpoint keeps exactly num_levels classes for every score scale.
-    fixed_boundaries = classification_boundaries(num_levels, proposed.scores)
-    fixed_boundaries[-1] = float("inf")
-    fixed_table = pd.DataFrame({
-        v.name: _labels_from_boundaries(v.scores, fixed_boundaries, len(v.scores))
-        for v in variants
-    }, index=learner_index)
-
     metric_rows: list[dict[str, object]] = []
     for variant in alternatives:
         row: dict[str, object] = {
@@ -343,14 +339,6 @@ def run_aggregation_comparison(
             }
         )
 
-        row.update(
-            {
-                f"fixed_threshold_{key}": value
-                for key, value in classification_agreement_metrics(
-                    proposed.labels, fixed_table[variant.name].tolist()
-                ).items()
-            }
-        )
         metric_rows.append(row)
 
     metrics_table = pd.DataFrame(metric_rows).set_index("variant")
@@ -361,7 +349,6 @@ def run_aggregation_comparison(
         classification_labels=classification_table,
         metrics=metrics_table,
         output_dir=output_dir,
-        fixed_labels=fixed_table,
     )
     if not save_outputs:
         return result
@@ -371,14 +358,12 @@ def run_aggregation_comparison(
     ranking_table.to_csv(output_dir / f"aggregation_rankings_{timestamp}.csv")
     score_table.to_csv(output_dir / f"aggregation_scores_{timestamp}.csv")
     classification_table.to_csv(output_dir / f"aggregation_classifications_{timestamp}.csv")
-    fixed_table.to_csv(output_dir / f"fixed_levels_{timestamp}.csv")
     metrics_table.to_csv(output_dir / f"aggregation_metrics_{timestamp}.csv")
 
     with pd.ExcelWriter(output_dir / f"aggregation_comparison_{timestamp}.xlsx") as writer:
         ranking_table.to_excel(writer, sheet_name="rankings")
         score_table.to_excel(writer, sheet_name="scores")
         classification_table.to_excel(writer, sheet_name="classifications")
-        fixed_table.to_excel(writer, sheet_name="fixed_levels")
         metrics_table.to_excel(writer, sheet_name="metrics_vs_P0")
 
     if make_figures:
@@ -438,13 +423,10 @@ def _plot_aggregation_comparison(
     ax = axes[2]
     x = np.arange(len(metrics_table))
     width = 0.25
-    ax.bar(x - width, metrics_table["own_threshold_exact_agreement"], width, label="Own thresholds: exact agreement")
-    ax.bar(x, metrics_table["own_threshold_quadratic_weighted_kappa"], width, label="Own thresholds: weighted κ")
-    ax.bar(x + width, metrics_table["fixed_threshold_quadratic_weighted_kappa"], width, label="Fixed thresholds: weighted κ")
+    ax.bar(x - width, metrics_table["own_threshold_exact_agreement"], width, label="Exact agreement")
+    ax.bar(x, metrics_table["own_threshold_quadratic_weighted_kappa"], width, label="Quadratic weighted κ")
     ax.set_xticks(x, metrics_table.index, rotation=30)
-    lower = metrics_table[["own_threshold_quadratic_weighted_kappa",
-                           "fixed_threshold_quadratic_weighted_kappa"]].min().min()
-    ax.set_ylim(min(0, lower), 1.06)
+    ax.set_ylim(0, 1.06)
     ax.set_ylabel("Agreement with P0 classification")
     ax.set_title("(c) Classification agreement vs. proposed aggregation")
     ax.grid(axis="y", alpha=0.25)

@@ -1,4 +1,4 @@
-"""Regression tests pinning the published numbers of the framework.
+"""Regression tests pinning the final-manuscript numbers of the framework.
 
 Run from the project root with::
 
@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-for path in (PROJECT_ROOT / "src", PROJECT_ROOT / "analysis" / "comparison"):
+for path in (PROJECT_ROOT / "src",):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
@@ -223,7 +223,7 @@ class AblationRegressionTest(unittest.TestCase):
 
 
 class AggregationRegressionTest(unittest.TestCase):
-    """Pin the aggregation comparison of Tables 22-24."""
+    """Pin the corrected aggregation comparison of Tables 23-25."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -248,6 +248,19 @@ class AggregationRegressionTest(unittest.TestCase):
             self.result.rankings["P0"].tolist(),
         )
 
+    def test_w2_student2_is_level3(self) -> None:
+        # Boundary-sensitive case corrected in the R3 manuscript: the W2 score
+        # must stay on the P0 scale (0.0218716 > 0.0218), not be divided by 3.
+        self.assertEqual(self.result.classification_labels.at["Stud2", "W2"], "Level3")
+        self.assertGreater(self.result.scores.at["Stud2", "W2"], 0.0218)
+        self.assertAlmostEqual(self.result.scores.at["Stud2", "W2"], 0.021871628135580815, places=15)
+
+    def test_w2_classification_metrics(self) -> None:
+        row = self.result.metrics.loc["W2"]
+        self.assertEqual(row["own_threshold_exact_agreement"], 0.75)
+        self.assertEqual(row["own_threshold_cohens_kappa"], 0.6774)
+        self.assertEqual(row["own_threshold_quadratic_weighted_kappa"], 0.9621)
+
     def test_conventional_borda_metrics(self) -> None:
         row = self.result.metrics.loc["C1"]
         self.assertEqual(row["spearman_rho"], 0.9902)
@@ -260,39 +273,9 @@ class AggregationRegressionTest(unittest.TestCase):
         self.assertEqual(row["spearman_rho"], 0.9925)
         self.assertEqual(row["own_threshold_exact_agreement"], 0.6)
 
-    def test_fixed_threshold_diagnostic(self) -> None:
-        row = self.result.metrics.loc["C1"]
-        self.assertEqual(row["fixed_threshold_quadratic_weighted_kappa"], 0.0)
-
-
-class UnifiedComparisonRegressionTest(unittest.TestCase):
-    """Pin the common-input method comparison and the MUL score column."""
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        from run_unified_sorting_comparison import run_unified_sorting_comparison
-
-        cls.out_dir = _fresh_artifact_dir("unified")
-        cls.result = run_unified_sorting_comparison(
-            output_dir=cls.out_dir, update_comparison_outputs=False
-        )
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        shutil.rmtree(cls.out_dir, ignore_errors=True)
-
-    def test_rank_metrics_against_proposed(self) -> None:
-        metrics = self.result["rank_metrics"]
-        self.assertEqual(metrics.loc["TOD", "spearman_rho"], 0.6992)
-        self.assertEqual(metrics.loc["MUL", "spearman_rho"], 0.9329)
-        self.assertEqual(metrics.loc["MUL", "top_5_jaccard"], 1.0)
-
-    def test_multimoora_score_column_is_populated(self) -> None:
-        scores = self.result["scores"]["MUL"]
-        self.assertFalse(scores.isna().any())
-        self.assertEqual(
-            scores.tolist(), self.result["rankings"]["MUL"].tolist()
-        )
+    def test_fixed_threshold_results_are_not_part_of_final_manuscript(self) -> None:
+        self.assertFalse(any(str(c).startswith("fixed_threshold") for c in self.result.metrics.columns))
+        self.assertNotIn("fixed_levels", self.result.__dataclass_fields__)
 
 
 if __name__ == "__main__":

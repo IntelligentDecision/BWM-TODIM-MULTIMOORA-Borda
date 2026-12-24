@@ -9,6 +9,5 @@ openpyxl>=3.1
 # Optional: BWM weight solving (scripts/solve_bwm.py).
 pulp==2.7.0
 
-# Optional: legacy sensitivity scripts in analysis/sensitivity/
-# (seensitivi_classify.py imports scikit-learn).
-scikit-learn==1.7.2
+# Only the active package and scripts are covered by these pins.  The archived
+# exploratory scripts under legacy/ are not part of the reproducible pipeline.

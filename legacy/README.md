@@ -14,3 +14,9 @@ The refactored framework in `src/todim_multimoora/` replaces these scripts and
 uses the final BWM weights reported in the paper (see `config.py`).  To re-solve
 the BWM model with the maintained entry point, use `scripts/solve_bwm.py`
 (PuLP's bundled CBC solver; no GLPK installation required).
+
+`analysis_exploratory/` and `docs_previous/` are the earlier working scripts,
+figures and review-protocol notes.  Several of them contain hard-coded values
+before the R3 data and figure correction (e.g. an old TODIMSort vector, the
+incorrect 80% W2 agreement, and six rather than seven theta panels).  They are
+archived for provenance only and are not imported, tested or maintained.
