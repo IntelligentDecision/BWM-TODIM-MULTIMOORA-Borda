@@ -71,9 +71,12 @@ Two threshold conventions are reported:
 1. **Own thresholds**: Rule-01 boundaries are recomputed from each variant's
    own maximum score. This is the convention already used by the pipeline for
    any single evaluation score.
-2. **Fixed thresholds**: P0's Rule-01 boundaries are applied to every variant.
-   This removes effects caused solely by different absolute score scales, but
-   it can be conservative when a variant's scores cover a wider range than P0.
+2. **Fixed thresholds** use P0's six internal Rule-01 cutoffs. Scores equal
+   to a cutoff stay in the lower class. Scores above the sixth cutoff belong
+   to Level 7, even when they exceed P0's maximum. The previous code appended
+   a boundary, creating an unintended eighth class. With seven levels,
+   C1 and S1 have fixed-threshold exact agreement of 5% and 25% respectively.
+   The S1 nominal and quadratic weighted κ values are 0.1477 and 0.2042.
 
 The own-threshold result is the primary framework-consistent classification
 comparison; the fixed-threshold result is a scale-sensitivity diagnostic.
@@ -89,6 +92,7 @@ The command writes the following files under `results/aggregation/`:
 - `aggregation_rankings_<timestamp>.csv`
 - `aggregation_scores_<timestamp>.csv`
 - `aggregation_classifications_<timestamp>.csv`
+- `fixed_levels_<timestamp>.csv`
 - `aggregation_metrics_<timestamp>.csv`
 - `aggregation_comparison_<timestamp>.xlsx`
 - `aggregation_comparison_<timestamp>.png` / `.svg`
@@ -124,7 +128,7 @@ Current benchmark run, compared with P0:
 | Variant | Spearman ρ | Kendall τ | Top-5 overlap | Mean abs. rank change | Own-threshold exact agreement | Own-threshold weighted κ | Fixed-threshold weighted κ |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | C1 conventional Borda | 0.9902 | 0.9630 | 1.0000 | 0.4000 | 0.1000 | 0.6170 | 0.0000 |
-| S1 score-only | 0.9925 | 0.9579 | 1.0000 | 0.3000 | 0.6000 | 0.9355 | 0.1839 |
+| S1 score-only | 0.9925 | 0.9579 | 1.0000 | 0.3000 | 0.6000 | 0.9355 | 0.2042 |
 | W1 equal weighting | 1.0000 | 1.0000 | 1.0000 | 0.0000 | 1.0000 | 1.0000 | 0.3673 |
 | W2 RS emphasis | 0.9850 | 0.9263 | 1.0000 | 0.6000 | 0.8000 | 0.9697 | 0.4583 |
 | W3 RPS emphasis | 0.9970 | 0.9789 | 1.0000 | 0.2000 | 0.7000 | 0.9545 | 0.2059 |

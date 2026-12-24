@@ -12,6 +12,16 @@ requested during review:
 - a **unified sorting-method comparison** against TODIMSort, MULTIMOORASort and
   three TOPSISort-L rules under a common-input protocol.
 
+## Reproduce the comparison figures (Section 6.2)
+
+Run `python scripts/run_comparison_figures.py` to rebuild Figures 8–13
+and their underlying tables in `results/comparison_figures/script/`.
+The default uses the standalone TOPSISort-L example with the Table 12
+dominance matrix. It differs from the common-input experiment below.
+Use `--protocol unified` to draw the common-input results or
+`--protocol same_input` to run the example rules on Table 21.
+See [figure inputs and ranking conventions](analysis/README.md#section-62-figures).
+
 ## Framework overview
 
 ```
@@ -58,6 +68,7 @@ Criteria weights are derived with the Best–Worst Method
 │   ├── run_ablation.py         # ablation study → results/ablation/*
 │   ├── run_aggregation_comparison.py
 │   │                           # proposed vs. Borda/score-only/weighted fusion
+│   ├── run_comparison_figures.py  # recompute Section 6.2 tables and Figures 8–13
 │   ├── run_unified_comparison.py
 │   │                           # common-input comparison with sorting baselines
 │   └── solve_bwm.py            # BWM weight optimisation (needs pulp)
@@ -214,7 +225,7 @@ for the full protocol and results.
 
 1. `analysis/comparison/TODIMSort.py`: the `ranking` field previously returned
    the argsort *order* instead of per-alternative ranks; fixed, and the
-   hardcoded ranks in `TODIMSort_map.py` were updated accordingly.
+   figure now uses the per-learner ranks returned by the comparison.
 2. `compara_TOPSIS_Sort.py` and `sensitivity/sensitivity_analysis_theta.py`:
    `np.mat` was removed in NumPy 2.x — replaced with `np.asarray`.
 3. `sensitivity/sensitivity_theta.py`: the hardcoded θ ranking table contained
@@ -227,9 +238,8 @@ for the full protocol and results.
 
 5. Aligned M4 with the score-only comparison, used midranks for tied
    conventional Borda totals, and added M6, M7a–c and M8 controls.
-6. Aggregation comparison confirmed against the published Tables 22–24
-   (see `docs/AGGREGATION_COMPARISON.md`); its values are now pinned by the
-   regression tests.
+6. Fixed thresholds use six internal cutoffs and an open-ended seventh
+   category. See [aggregation results](docs/AGGREGATION_COMPARISON.md).
 7. The unified comparison was rebuilt around the common-input protocol; the
    previous outputs are retained as `method_comparison_results_legacy.xlsx`
    and `method_ranking_comparison_legacy.*`.

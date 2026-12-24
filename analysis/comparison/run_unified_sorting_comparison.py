@@ -147,9 +147,12 @@ def _validate_method_outputs(methods: dict, learner_count: int, num_levels: int)
 # ----------------------------------------------------------------------
 # Metrics
 # ----------------------------------------------------------------------
-def _rank_metrics(reference: list[int], comparison: list[int], top_k: int = 5) -> dict[str, float]:
-    ref = np.asarray(reference, dtype=int)
-    cmp_ = np.asarray(comparison, dtype=int)
+def rank_metrics(reference, comparison, top_k: int = 5) -> dict[str, float]:
+    """Keep fractional midranks. Include all ties at the kth observation."""
+    ref = np.asarray(reference, dtype=float)
+    cmp_ = np.asarray(comparison, dtype=float)
+    if ref.shape != cmp_.shape or ref.ndim != 1 or not 1 <= top_k <= len(ref):
+        raise ValueError("Invalid comparison ranks or top_k.")
     spearman = stats.spearmanr(ref, cmp_)
     kendall = stats.kendalltau(ref, cmp_)
 
@@ -163,8 +166,8 @@ def _rank_metrics(reference: list[int], comparison: list[int], top_k: int = 5) -
 
     # Rank-threshold definition: deterministic under ties (a tie at the
     # boundary may enlarge a top-k set beyond k; the Jaccard index accounts for it).
-    ref_top = set(np.flatnonzero(ref <= top_k).tolist())
-    cmp_top = set(np.flatnonzero(cmp_ <= top_k).tolist())
+    ref_top = set(np.flatnonzero(ref <= np.sort(ref)[top_k - 1]))
+    cmp_top = set(np.flatnonzero(cmp_ <= np.sort(cmp_)[top_k - 1]))
     intersection = len(ref_top & cmp_top)
     union = len(ref_top | cmp_top)
 
@@ -173,6 +176,8 @@ def _rank_metrics(reference: list[int], comparison: list[int], top_k: int = 5) -
         "spearman_p": float(spearman.pvalue),
         "kendall_tau": round(float(kendall.statistic), 4),
         "kendall_p": float(kendall.pvalue),
+        "reversals": reversals,
+        "pairs": pair_count,
         "pairwise_rank_reversal_rate": round(reversals / pair_count, 4),
         f"top_{top_k}_overlap": intersection,
         f"top_{top_k}_jaccard": round(intersection / union, 4),
@@ -298,15 +303,8 @@ def _write_figure(
 # ----------------------------------------------------------------------
 # Main comparison
 # ----------------------------------------------------------------------
-def run_unified_sorting_comparison(
-    output_dir: Path | None = None,
-    top_k: int = 5,
-    update_comparison_outputs: bool = True,
-) -> dict[str, object]:
-    output_dir = Path(output_dir or PROJECT_ROOT / "results" / "sorting_comparison_unified")
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    # ------------------------------------------------------------------
+def calculate_sorting_tables(top_k: int = 5) -> dict[str, object]:
+    """Compute the common-input comparison in memory, without exporting files."""
     # Common inputs
     # ------------------------------------------------------------------
     linguistic_terms = config.LINGUISTIC_TERM_SET
@@ -469,7 +467,7 @@ def run_unified_sorting_comparison(
         if name == "P0":
             continue
         rank_row = {"method": name}
-        rank_row.update(_rank_metrics(proposed_rank, methods[name]["rank"], top_k=top_k))
+        rank_row.update(rank_metrics(proposed_rank, methods[name]["rank"], top_k=top_k))
         metric_rows.append(rank_row)
 
         agreement_row = {"method": name}
@@ -512,10 +510,43 @@ def run_unified_sorting_comparison(
         ("TOP-DN", "TOPSISort-L negative-ideal-distance non-profile rule; larger values are better."),
         ("Alignment", "All category labels are aligned so Level1 is the lowest and Level7 is the highest category."),
         ("Categories", "The number of levels is common; category boundaries are method-specific (see common_inputs)."),
-        ("Top-k", f"Top-{top_k} sets are defined by rank <= {top_k}; ties at the boundary can enlarge a set."),
+        ("Top-k", f"Top-{top_k} sets include all ties at the kth observation."),
         ("qwk_full_scale", "Quadratic weighted kappa computed on the full Level1..Level7 scale, including empty levels."),
         ("Validation", "Label range, rank/level direction, and rank/score consistency are checked before metrics are computed."),
     ], columns=["method", "implementation_note"])
+
+    return {
+        "common_inputs": common_inputs,
+        "rankings": ranking_table,
+        "classifications": classification_table,
+        "scores": score_table,
+        "rank_metrics": rank_metric_table,
+        "classification_agreement": agreement_table,
+        "category_distribution": category_distribution,
+        "implementation_notes": implementation_notes,
+        "multimoora": multimoora_result,
+        "ns_matrix": ns_matrix,
+        "dominance_matrix": np.asarray(proposed.dominance_matrix),
+    }
+
+
+def run_unified_sorting_comparison(
+    output_dir: Path | None = None,
+    top_k: int = 5,
+    update_comparison_outputs: bool = True,
+) -> dict[str, object]:
+    output_dir = Path(output_dir or PROJECT_ROOT / "results" / "sorting_comparison_unified")
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    result = calculate_sorting_tables(top_k)
+    common_inputs = result["common_inputs"]
+    ranking_table = result["rankings"]
+    classification_table = result["classifications"]
+    score_table = result["scores"]
+    rank_metric_table = result["rank_metrics"]
+    agreement_table = result["classification_agreement"]
+    category_distribution = result["category_distribution"]
+    implementation_notes = result["implementation_notes"]
 
     timestamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
     common_inputs.to_csv(output_dir / f"common_inputs_{timestamp}.csv", index=False)
@@ -560,19 +591,7 @@ def run_unified_sorting_comparison(
             shutil.copy2(canonical_svg, legacy_svg)
         shutil.copy2(figure_path.with_suffix(".svg"), canonical_svg)
 
-    result = {
-        "common_inputs": common_inputs,
-        "rankings": ranking_table,
-        "classifications": classification_table,
-        "scores": score_table,
-        "rank_metrics": rank_metric_table,
-        "classification_agreement": agreement_table,
-        "category_distribution": category_distribution,
-        "implementation_notes": implementation_notes,
-        "excel_path": excel_path,
-        "figure_path": figure_path,
-        "output_dir": output_dir,
-    }
+    result.update(excel_path=excel_path, figure_path=figure_path, output_dir=output_dir)
     return result
 
 

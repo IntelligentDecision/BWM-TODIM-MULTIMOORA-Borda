@@ -23,11 +23,64 @@ Common-input comparison with the three sorting baselines (paper §6.2(3)):
 | `method_comparison_results.xlsx`, `method_ranking_comparison.png/.svg` | Canonical outputs of the comparison driver; refreshed on every run. |
 | `*_legacy.xlsx`, `*_legacy.png/.svg` | Outputs of the earlier (non-common-input) protocol, kept for traceability. |
 
-Earlier exploratory scripts, kept as-is: `compare_map.py` (cross-method
-agreement figure with the earlier draft weights), `compara_map.py`
-(classification map), `compara_TOPSIS_Sort.py` (TOPSISort comparison),
-`MULTIMOORA_map.py` and `TODIMSort_map.py` (flow/dominance figures),
-`close_distance.py` (TOPSIS distance toy example).
+### Section 6.2 figures
+
+From the repository root run one of the following commands.
+
+```bash
+python scripts/run_comparison_figures.py
+python scripts/run_comparison_figures.py --protocol same_input
+python scripts/run_comparison_figures.py --protocol unified
+```
+
+Each command computes all scores and classifications from source, builds
+the figures from the resulting tables in memory, and writes the same tables
+as CSV. The output is `results/comparison_figures/<protocol>/`. Use
+`--output DIR` to change the parent directory. Each protocol has its own
+folder. A repeat run replaces that protocol's figures and tables.
+
+| Protocol | TOP input | Normalization and precision |
+|---|---|---|
+| `script` (default) | Three-decimal dominance values in `compara_TOPSIS_Sort.py` (Table 12) | Per-column min–max, multiplication by the supplied weights, three-decimal intermediate rounding |
+| `same_input` | Numerical assessments from the case study (Table 21) | Same functions and rounding as the standalone script |
+| `unified` | Numerical assessments from the case study (Table 21) | The common-input driver's vector normalization and full precision |
+
+The standalone example is preserved. It contains a fixed, ordered case matrix.
+The script protocol exports the current framework result as
+`framework_dominance.csv` and warns if any supplied value differs from it
+by more than 0.001, the precision of the standalone inputs.
+When the case changes, update the standalone input in the same learner order
+or select a Table 21 protocol to calculate from the framework inputs.
+All three protocols take P0, TOD and MUL from the current comparison code.
+The common-input workbook remains a separate result of
+`scripts/run_unified_comparison.py`. Archived pictures in this directory
+are historical and are never loaded to produce the figures.
+
+| Figure | Previously used entry point | Calculated data |
+|---|---|---|
+| 8 | `close_distance.py` | Distances, closeness and P0 score in `scores.csv` |
+| 9 | `compara_map.py` | `levels.csv` and nonempty categories in `distribution.csv` |
+| 10 | `TODIMSort_map.py` | TOD scores and levels in the order given by `ranks.csv` |
+| 11 | `MULTIMOORA_map.py` | Learner-only RS, RP, FMF and final ranks in `MUL_components.csv` |
+| 12 | `compare_map.py` | Six pairs from `ranks.csv`, saved in `pairs.csv` |
+| 13 | `scripts/run_comparison_figures.py` | `aggregation_ranks.csv` and `aggregation_metrics.csv`, including fixed-threshold agreement |
+
+For consistency, each of the five earlier plotting commands also rebuilds
+the complete set. Use the PNG files at 350 dpi or the SVG files. The
+`run.json` file maps each figure to source tables in the same folder.
+The earlier code with manually entered arrays remains available in
+[the previous revision](https://github.com/IntelligentDecision/BWM-TODIM-MULTIMOORA-Borda/tree/1893a7915dc26b848ac87e8a6fe65e49455ff4e6/analysis/comparison).
+
+A smaller positive-ideal distance is preferable. Raw groups are retained for
+the two min–max protocols, and TOP-DP is reversed for plots so Level 7 is
+the highest level throughout. Figure 12 uses TOP-C. The two min–max
+protocols assign average ranks to ties. MUL keeps its tied minimum ranks.
+Top-5 sets include every learner tied for the fifth position.
+A tied pair does not count as a strict reversal. The denominator includes
+all learner pairs. In Figure 13 the top level includes all scores above the
+sixth internal cutoff. The tests compare the plotted lines, dots, cells
+and bars with calculations and repeat the analysis after changing a copy
+of the standalone input.
 
 ## `sensitivity/`
 
